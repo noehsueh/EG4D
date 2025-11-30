@@ -33,13 +33,6 @@ from utils.timer import Timer
 
 to8b = lambda x: (255 * np.clip(x.cpu().numpy(), 0, 1)).astype(np.uint8)
 
-try:
-    from torch.utils.tensorboard import SummaryWriter
-
-    TENSORBOARD_FOUND = True
-except ImportError:
-    TENSORBOARD_FOUND = False
-
 
 def scene_reconstruction(
     dataset: ModelParams,
@@ -54,9 +47,9 @@ def scene_reconstruction(
     gaussians: GaussianModel,
     scene: Scene,
     stage: str,
-    tb_writer,
     train_iter: int,
     timer: Timer,
+    iteration_offset: int = 0,
 ):
     first_iter = 0
 
@@ -275,8 +268,7 @@ def scene_reconstruction(
             # Log and save
             timer.pause()
             training_report(
-                tb_writer,
-                iteration + 1 - first_iter,
+                iteration + iteration_offset,
                 Ll1,
                 loss,
                 l1_loss,
@@ -368,13 +360,14 @@ def training(
     expname,
 ):
     # first_iter = 0
-    tb_writer = prepare_output_and_logger(expname)
+    prepare_output_and_logger(expname)
     hyper.render_ref_time = -1
     gaussians = GaussianModel(dataset.sh_degree, hyper)
     dataset.model_path = args.model_path
     timer = Timer()
     scene = Scene(dataset, gaussians, load_coarse=None, load_iteration=args.load_iteration)
     timer.start()
+    coarse_offset = 0
     if checkpoint is None or os.path.basename(checkpoint).split("_")[0] == "coarse":
         scene_reconstruction(
             dataset,
@@ -389,10 +382,11 @@ def training(
             gaussians,
             scene,
             "coarse",
-            tb_writer,
             opt.coarse_iterations,
             timer,
+            iteration_offset=0,
         )
+        coarse_offset = opt.coarse_iterations
     scene_reconstruction(
         dataset,
         opt,
@@ -406,9 +400,9 @@ def training(
         gaussians,
         scene,
         "fine",
-        tb_writer,
         opt.iterations,
         timer,
+        iteration_offset=coarse_offset,
     )
 
 
@@ -427,24 +421,11 @@ def prepare_output_and_logger(expname):
     with open(os.path.join(args.model_path, "cfg_args"), "w") as cfg_log_f:
         cfg_log_f.write(str(Namespace(**vars(args))))
 
-    # Create Tensorboard writer
-    tb_writer = None
-    if TENSORBOARD_FOUND:
-        tb_writer = SummaryWriter(args.model_path)
-    else:
-        print("Tensorboard not available: not logging progress")
-    return tb_writer
-
 
 @torch.no_grad()
 def training_report(
-    tb_writer, iteration, Ll1, loss, l1_loss, elapsed, testing_iterations, scene: Scene, renderFunc, renderArgs, stage
+    iteration, Ll1, loss, l1_loss, elapsed, testing_iterations, scene: Scene, renderFunc, renderArgs, stage
 ):
-    if tb_writer:
-        tb_writer.add_scalar(f"{stage}/train_loss_patches/l1_loss", Ll1.item(), iteration)
-        tb_writer.add_scalar(f"{stage}/train_loss_patchestotal_loss", loss.item(), iteration)
-        tb_writer.add_scalar(f"{stage}/iter_time", elapsed, iteration)
-
     # Report test and samples of training set
     if iteration in testing_iterations:
         torch.cuda.empty_cache()
@@ -471,43 +452,13 @@ def training_report(
                         renderFunc(viewpoint, scene.gaussians, stage=stage, *renderArgs)["render"], 0.0, 1.0
                     )
                     gt_image = torch.clamp(viewpoint.original_image.to("cuda"), 0.0, 1.0)
-                    if tb_writer and (idx < 5):
-                        tb_writer.add_images(
-                            stage + "/" + config["name"] + "_view_{}/render".format(viewpoint.image_name),
-                            image[None],
-                            global_step=iteration,
-                        )
-                        if iteration == testing_iterations[0]:
-                            tb_writer.add_images(
-                                stage + "/" + config["name"] + "_view_{}/ground_truth".format(viewpoint.image_name),
-                                gt_image[None],
-                                global_step=iteration,
-                            )
                     l1_test += l1_loss(image, gt_image).mean().double()
                     psnr_test += psnr(image, gt_image).mean().double()
                 psnr_test /= len(config["cameras"])
                 l1_test /= len(config["cameras"])
                 print("\n[ITER {}] Evaluating {}: L1 {} PSNR {}".format(iteration, config["name"], l1_test, psnr_test))
-                if tb_writer:
-                    tb_writer.add_scalar(stage + "/" + config["name"] + "/loss_viewpoint - l1_loss", l1_test, iteration)
-                    tb_writer.add_scalar(stage + "/" + config["name"] + "/loss_viewpoint - psnr", psnr_test, iteration)
                 # if config["name"] == "test" and stage == "fine":
                 #     scene.save_best(iteration, psnr_test.item())
-
-        if tb_writer:
-            tb_writer.add_histogram(f"{stage}/scene/opacity_histogram", scene.gaussians.get_opacity, iteration)
-            tb_writer.add_scalar(f"{stage}/total_points", scene.gaussians.get_xyz.shape[0], iteration)
-            tb_writer.add_scalar(
-                f"{stage}/deformation_rate",
-                scene.gaussians._deformation_table.sum() / scene.gaussians.get_xyz.shape[0],
-                iteration,
-            )
-            tb_writer.add_histogram(
-                f"{stage}/scene/motion_histogram",
-                scene.gaussians._deformation_accum.mean(dim=-1) / 100,
-                iteration,
-                max_bins=500,
-            )
 
         torch.cuda.empty_cache()
 
