@@ -19,6 +19,7 @@ import lpips
 import numpy as np
 import torch
 import torch.nn.functional as F
+import wandb
 from arguments import ModelHiddenParams, ModelParams, OptimizationParams, PipelineParams
 from gaussian_renderer import network_gui, render
 from scene import GaussianModel, Scene
@@ -245,6 +246,14 @@ def scene_reconstruction(
 
             # Log and save
             timer.pause()
+
+            # Log to wandb
+            wandb.log({
+                f"{stage}/loss/total_loss": loss.item(),
+                f"{stage}/loss/l1": Ll1.item(),
+                f"{stage}/iter_time": iter_start.elapsed_time(iter_end),
+            }, step=iteration)
+
             training_report(
                 tb_writer,
                 iteration,
@@ -381,6 +390,9 @@ def training(
         timer,
     )
 
+    # Finish wandb logging
+    wandb.finish()
+
 
 def prepare_output_and_logger(expname):
     if not args.model_path:
@@ -396,6 +408,15 @@ def prepare_output_and_logger(expname):
     os.makedirs(args.model_path, exist_ok=True)
     with open(os.path.join(args.model_path, "cfg_args"), "w") as cfg_log_f:
         cfg_log_f.write(str(Namespace(**vars(args))))
+
+    # Initialize wandb
+    wandb_name = os.path.basename(args.model_path)
+    wandb.init(
+        project="eg4d",
+        name=wandb_name,
+        config=vars(args),
+        mode = "disabled" if args.disable_wandb else "online"
+    )
 
     # Create Tensorboard writer
     tb_writer = None
@@ -414,6 +435,13 @@ def training_report(
         tb_writer.add_scalar(f"{stage}/train_loss_patches/l1_loss", Ll1.item(), iteration)
         tb_writer.add_scalar(f"{stage}/train_loss_patchestotal_loss", loss.item(), iteration)
         tb_writer.add_scalar(f"{stage}/iter_time", elapsed, iteration)
+
+    # Log basic metrics to wandb (already logged in scene_reconstruction, but kept for consistency)
+    # wandb.log({
+    #     f"{stage}/train_loss_patches/l1_loss": Ll1.item(),
+    #     f"{stage}/train_loss_patches/total_loss": loss.item(),
+    #     f"{stage}/iter_time": elapsed,
+    # }, step=iteration)
 
     # Report test and samples of training set
     if iteration in testing_iterations:
@@ -453,11 +481,33 @@ def training_report(
                                 gt_image[None],
                                 global_step=iteration,
                             )
+
+                    # Log images to wandb
+                    if idx < 5:
+                        image_to_log = image.permute(1, 2, 0).cpu().numpy()
+                        wandb.log({
+                            f"{stage}/{config['name']}/view_{viewpoint.image_name}_render": wandb.Image(image_to_log),
+                        }, step=iteration)
+
+                        # Log ground truth only on first testing iteration
+                        if iteration == testing_iterations[0]:
+                            gt_to_log = gt_image.permute(1, 2, 0).cpu().numpy()
+                            wandb.log({
+                                f"{stage}/{config['name']}/view_{viewpoint.image_name}_ground_truth": wandb.Image(gt_to_log),
+                            }, step=iteration)
+
                     l1_test += l1_loss(image, gt_image).mean().double()
                     psnr_test += psnr(image, gt_image).mean().double()
                 psnr_test /= len(config["cameras"])
                 l1_test /= len(config["cameras"])
                 print("\n[ITER {}] Evaluating {}: L1 {} PSNR {}".format(iteration, config["name"], l1_test, psnr_test))
+
+                # Log validation metrics to wandb
+                wandb.log({
+                    f"{stage}/validation_{config['name']}/l1_loss": l1_test.item(),
+                    f"{stage}/validation_{config['name']}/psnr": psnr_test.item()
+                }, step=iteration)
+
                 if tb_writer:
                     tb_writer.add_scalar(stage + "/" + config["name"] + "/loss_viewpoint - l1_loss", l1_test, iteration)
                     tb_writer.add_scalar(stage + "/" + config["name"] + "/loss_viewpoint - psnr", psnr_test, iteration)
@@ -478,6 +528,14 @@ def training_report(
                 iteration,
                 max_bins=500,
             )
+
+        # Log scene statistics to wandb
+        wandb.log({
+            f"{stage}/scene/opacity_histogram": wandb.Histogram(scene.gaussians.get_opacity.cpu().numpy()),
+            f"{stage}/metrics/total_points": scene.gaussians.get_xyz.shape[0],
+            f"{stage}/metrics/deformation_rate": (scene.gaussians._deformation_table.sum() / scene.gaussians.get_xyz.shape[0]).item(),
+            f"{stage}/scene/motion_histogram": wandb.Histogram((scene.gaussians._deformation_accum.mean(dim=-1) / 100).cpu().numpy()),
+        }, step=iteration)
 
         torch.cuda.empty_cache()
 
@@ -506,6 +564,7 @@ if __name__ == "__main__":
     parser.add_argument("--debug_from", type=int, default=-1)
     parser.add_argument("--detect_anomaly", action="store_true", default=False)
     parser.add_argument("--test_iterations", nargs="+", type=int, default=[i * 500 for i in range(120)])
+    parser.add_argument("--disable_wandb", action="store_true", default=False)
     parser.add_argument(
         "--save_iterations",
         nargs="+",
