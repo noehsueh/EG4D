@@ -6,8 +6,8 @@ lpips
 plyfile
 imageio-ffmpeg
 imageio
-git+https://github.com/ingra14m/depth-diff-gaussian-rasterization
-git+https://gitlab.inria.fr/bkerbl/simple-knn.git
+# git+https://github.com/ashawkey/diff-gaussian-rasterization 
+# git+https://gitlab.inria.fr/bkerbl/simple-knn.git
 
 tqdm
 open3d
@@ -19,4 +19,4 @@ diffusers
 transformers>=4.41.0
 accelerate
 
--r submodules/generative-models/requirements/pt2.txt
+# -r submodules/generative-models/requirements/pt2.txt

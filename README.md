@@ -6,7 +6,7 @@
 >
 > Qi Sun∗, Zhiyang Guo∗, Ziyu Wan, Jing Nathan Yan, Shengming Yin, Wengang Zhou, Jing Liao, Houqiang Li
 
-<a href='https://arxiv.org/abs/2405.18132v1'><img src='https://img.shields.io/badge/Paper-Arxiv-red'>
+<img src='https://img.shields.io/badge/Paper-Arxiv-red'>
 
 ## News
 + 2025.2.14: Code released!
@@ -17,11 +17,18 @@
 
 ```bash
 git clone https://github.com/jasongzy/eg4d --recursive
+
 conda create -n eg4d python=3.10 
 conda activate eg4d
 
-conda install pytorch==2.0.1 torchvision==0.15.2 torchaudio==2.0.2 pytorch-cuda=11.8 -c pytorch -c nvidia
+# conda install pytorch==2.0.1 torchvision==0.15.2 torchaudio==2.0.2 pytorch-cuda=11.8 -c pytorch -c nvidia
+pip install torch==2.0.1 torchvision==0.15.2 torchaudio==2.0.2 --index-url https://download.pytorch.org/whl/cu118
+# pip install git+https://github.com/ingra14m/depth-diff-gaussian-rasterization 
+pip install git+https://github.com/ashawkey/diff-gaussian-rasterization --no-build-isolation
+pip install git+https://gitlab.inria.fr/bkerbl/simple-knn.git --no-build-isolation
 pip install -r requirements.txt
+pip install -e ./submodules/generative-models
+pip install -r submodules/generative-models/requirements/pt2.txt
 
 # install customized modules
 pip install -e ./submodules/generative-models
@@ -51,7 +58,7 @@ python prepare_dataset.py --video_path ./submodules/generative-models/outputs/si
 ```bash
 name=luigi
 python train.py \
-    -s ../data/${name}/multiviews \
+    -s data/${name}/multiviews \
     --configs arguments/sv4d.py \
     --expname ${name}-coarse \
     --low_res_train
